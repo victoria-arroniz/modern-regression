@@ -1,0 +1,564 @@
+---
+title: "Car-Sharing Trip Duration — Modern Regression Analysis"
+format: pdf
+editor: visual
+author: Victoria Arróniz
+---
+
+## Part 1: Exploratory Data Analysis
+
+### Univariate Distributions
+
+Scatter plots examine the relationship between each continuous predictor and `trip_duration`.
+
+```{r}
+library("ggplot2")
+library("gridExtra")
+
+car = read.csv("data/car_sharing.csv")
+
+scat_dist = ggplot(car, aes(x = trip_duration, y = distance)) +
+  geom_point(color = "lightblue") +
+  theme_bw() +
+  labs(
+    title = "Trip duration vs distance",
+    x = "Trip duration (min)",
+    y = "Distance (km)"
+  )
+
+scat_age = ggplot(car, aes(x = trip_duration, y = age)) +
+  geom_point(color = "lightgreen") +
+  theme_bw() +
+  labs(
+    title = "Trip duration vs age",
+    x = "Trip duration (min)",
+    y = "Driver age (years)"
+  )
+
+scat_start = ggplot(car, aes(x = trip_duration, y = start_hour)) +
+  geom_point(color = "lightpink") +
+  theme_bw() +
+  labs(
+    title = "Trip duration vs start hour",
+    x = "Trip duration (min)",
+    y = "Start hour"
+  )
+
+scat_traffic = ggplot(car, aes(x = trip_duration, y = traffic_level)) +
+  geom_point(color = "orange") +
+  theme_bw() +
+  labs(
+    title = "Trip duration vs traffic level",
+    x = "Trip duration (min)",
+    y = "Traffic level"
+  )
+
+grid.arrange(scat_dist, scat_age, scat_start, scat_traffic,
+             ncol = 2, nrow = 2)
+
+
+```
+
+1.  Trip duration vs distance
+
+There is a strong positive linear relationship between $\texttt{distance}$ and $\texttt{trip\_duration}$. As $\texttt{distance}$ increases, $\texttt{trip\_duration}$ also increases in a roughly linear pattern with relatively little scatter. This suggests that $\texttt{distance}$ is a key driver of trip duration.
+
+2.  Age vs trip duration
+
+The plot shows a mild positive trend: higher values of $\texttt{age}$ tend to be associated with slightly longer $\texttt{trip\_duration}$. The points are more widely scattered than in the distance plot, indicating that $\texttt{age}$ contributes to prediction but is a weaker predictor than $\texttt{distance}$.
+
+3.  Start hour vs trip duration
+
+The relationship between $\texttt{start\_hour}$ and $\texttt{trip\_duration}$ appears weak and largely unstructured. Trip durations occur across the full range of hours with no clear pattern. .
+
+4.  Traffic level vs trip duration
+
+There is no clear relationship between $\texttt{traffic\_level}$ and $\texttt{trip\_duration}$. The scatter is very wide and shows no visible pattern, indicating that $\texttt{traffic\_level}$ has little to no influence on trip duration in the raw data.
+
+### Covariate Relationships
+
+Boxplots compare `trip_duration` across the four categorical predictors.
+
+```{r}
+box_member = ggplot(car, aes(x = membership_type, y = trip_duration, 
+                             fill = membership_type)) +
+  geom_boxplot() +
+  theme_bw() +
+  labs(
+    title = "Trip duration by membership type",
+    x = "Membership type",
+    y = "Trip duration (min)"
+  ) +
+  theme(legend.position = "none")
+
+box_day = ggplot(car, aes(x = day_of_week, y = trip_duration, 
+                          fill = day_of_week)) +
+  geom_boxplot() +
+  theme_bw() +
+  labs(
+    title = "Trip duration by day of the week",
+    x = "Day of the week",
+    y = "Trip duration (min)"
+  ) +
+  theme(legend.position = "none")
+
+box_weather = ggplot(car, aes(x = weather, y = trip_duration, 
+                              fill = weather)) +
+  geom_boxplot() +
+  theme_bw() +
+  labs(
+    title = "Trip duration by weather conditions",
+    x = "Weather",
+    y = "Trip duration (min)"
+  ) +
+  theme(legend.position = "none")
+
+box_type = ggplot(car, aes(x = trip_type, y = trip_duration, 
+                           fill = trip_type)) +
+  geom_boxplot() +
+  theme_bw() +
+  labs(
+    title = "Trip duration by trip type",
+    x = "Trip type",
+    y = "Trip duration (min)"
+  ) +
+  theme(legend.position = "none")
+
+# Arrange plots together
+grid.arrange(box_member, box_day, box_weather, box_type,
+             ncol = 2, nrow = 2)
+```
+
+1.  Trip duration by membership type
+
+    There are clear differences across categories: VIP users tend to have shorter $\texttt{trip\_duration}$ values compared to Basic and Premium users. The median decreases slightly from Basic to Premium to VIP. There is also an isolated high-duration observation in the VIP group, although it does not change the overall pattern that VIP users generally take shorter trips.
+
+2.  Trip duration by day of the week
+
+    There is no meaningful difference in $\texttt{trip\_duration}$ across days. The boxplots show very similar medians overall. However, the Tue and Sun categories display slightly wider interquartile ranges, and Tue and Wed display a few isolated high-duration observations. Despite this, the overall differences remain small, suggesting that $\texttt{day\_of\_week}$ has little influence on trip duration.
+
+3.  Trip duration by weather conditions
+
+    The distributions under weather conditions are almost identical. There is no notable shift in medians or variability between weather categories, suggesting that $\texttt{weather}$ does not have a meaningful impact on $\texttt{trip\_duration}$.
+
+4.  Trip duration by trip type
+
+    There is a noticeable difference between Business and Leisure trips. Leisure trips tend to be shorter, with a lower median $\texttt{trip\_duration}$ compared to Business. There is also an isolated long-duration observation in the \\texttt{Leisure} group, but the overall pattern remains clear: leisure trips are typically shorter
+
+## Part 2: Variable Selection
+
+Variable selection identifies which predictors most influence trip duration, using three complementary approaches: F-tests for nested models, AIC-based stepwise selection, and 10-fold cross-validation.
+
+### 2a. F-tests for nested models
+
+-   **Fit a full model including all predictors.**
+
+    ```{r}
+
+    full_model = lm(trip_duration ~ distance + age + membership_type +
+                       day_of_week + start_hour + weather +
+                       traffic_level + trip_type,
+                     data = car)
+    summary(full_model)
+    ```
+
+-   **For each predictor, test whether removing it significantly reduces model fit using F-tests. Report the F-statistic of each possible removal.**
+
+    ```{r}
+    predictors = names(car)[2:8]
+    reduced_model = NA
+    F_static = NA
+    F_stats = data.frame(Predictor_Removed = predictors, F_statistic = NA)
+
+    full_m_dist    = lm(trip_duration ~ age + membership_type +
+                       day_of_week + start_hour + weather +
+                       traffic_level + trip_type,
+                     data = car)
+    full_m_age     = lm(trip_duration ~ distance + membership_type +
+                       day_of_week + start_hour + weather +
+                       traffic_level + trip_type,
+                     data = car)
+    full_m_member  = lm(trip_duration ~ distance + age+ 
+                       day_of_week + start_hour + weather +
+                       traffic_level + trip_type,
+                     data = car)
+    full_m_day     = lm(trip_duration ~ distance + age+ membership_type + 
+                      start_hour +weather +
+                      traffic_level + trip_type,
+                     data = car)
+    full_m_start   = lm(trip_duration ~ distance + age+ membership_type +
+                       day_of_week + weather +
+                       traffic_level + trip_type,
+                     data = car)
+    full_m_weather = lm(trip_duration ~ distance + age+ membership_type +
+                       day_of_week + start_hour +
+                       traffic_level + trip_type,
+                     data = car)
+    full_m_traffic = lm(trip_duration ~ distance + age+ membership_type +
+                       day_of_week + start_hour + weather +
+                         trip_type,
+                     data = car)
+    full_m_trip    = lm(trip_duration ~ distance + age+ membership_type +
+                       day_of_week + start_hour + weather +
+                       traffic_level,
+                     data = car)
+
+    reduced_models = list(
+      distance         = full_m_dist,
+      age              = full_m_age,
+      membership_type  = full_m_member,
+      day_of_week      = full_m_day,
+      start_hour       = full_m_start,
+      weather          = full_m_weather,
+      traffic_level    = full_m_traffic,
+      trip_type        = full_m_trip
+    )
+
+    F_stats <- data.frame(
+      Predictor   = names(reduced_models),
+      F_statistic = NA_real_
+    )
+
+    for (i in seq_along(reduced_models)) {
+      test <- anova(reduced_models[[i]], full_model)
+      F_stats$F_statistic[i] = test$F[2]  
+    }
+
+    F_stats
+    ```
+
+-   **Identify which variables are most important based on F-statistics.**
+
+    ```{r}
+    F_stats_sorted = F_stats[order(-F_stats$F_statistic), ]
+    F_stats_sorted
+    ```
+
+The F-statistic measures how much the model fit worsens when a variable is excluded: a large F-statistic indicates that removing the predictor significantly reduces explanatory power, while a small F-statistic suggests that the predictor contributes little.
+
+Based on the results obtained, and as we can appreciate in the sorted table, $\texttt{distance}$ is by far the strongest predictor, with an extremely large F-statistic, approximately 1023. Removing it dramatically worsens model fit. $\texttt{age}$ is the second most influential variable, with an F-statistic of approximately 507, and is therefore also essential to the model. $\texttt{trip\_type}$ likewise, with a F-static of approximately 49, shows a strong effect, indicating meaningful differences between the two categories.
+
+These insights are especially relevant because, in the previous exploratory analysis, we observed a clear positive correlation between $\texttt{distance}$ and $\texttt{trip\_duration}$ and between $\texttt{age}$ and $\texttt{trip\_duration}$. Likewise, we identified a notable difference in $\texttt{trip\_duration}$ between the two levels of $\texttt{trip\_type}$, which is fully consistent with the high F-statistic observed.
+
+On the other hand, variables $\texttt{start\_hour}$, $\texttt{weather}$ and $\texttt{day\_of\_week}$ have the smaller F-statistics, indicating that removing them barely changes the model fit. These predictors contribute little to explaining $\texttt{trip\_duration}$, which is fully consistent with our earlier analysis, where no meaningful patterns were observed for these variables.
+
+### 2b. Information Criteria (AIC-based selection)
+
+-   **Use AIC to compare models with different subsets of predictors. You may use software-implemented search routines.**
+
+-   **Explain clearly how your chosen search strategy works and identify the selected model.**
+
+We used stepwise model selection based on the Akaike Information Criterion (AIC). Stepwise selection is an iterative procedure that considers both adding and removing predictors in order to find the model with the lowest AIC.
+
+We began from the full model, which included all available predictors. At each step, the algorithm evaluated all models obtained by either removing or reintroducing a single predictor. The procedure then moved to the model that achieved the largest decrease in AIC. This process continued until no further addition or removal of variables improved the AIC. The final model returned by the algorithm is therefore the one with the minimum AIC visited during the search, providing the best balance between goodness of fit and model complexity.
+
+In this part of the analysis, we used the $\texttt{stepAIC()}$function from the $\texttt{MASS}$ package. This function implements stepwise model selection by evaluating alternative regression models created by adding or removing predictors. Among all models explored, the function retains the one with the lowest AIC. The full model ($\texttt{full\_model}$) serves as the initial model containing all predictors, while the scope argument defines the range of models allowed in the search. Setting direction = "both" enables the algorithm to remove predictors (backward selection) and add predictors (forward selection), allowing for a flexible and comprehensive search strategy.
+
+After performing the stepwise search, we assessed the selected model using:
+
+-   $\texttt{formula(aic\_model)}$, which displays the predictors retained in the final model;
+
+-   $\texttt{summary(aic\_model)}$, which provides coefficient estimates, standard errors, and significance levels;
+
+These outputs allow us to identify the final subset of predictors chosen by the stepwise AIC procedure and to evaluate the statistical properties of the selected model.
+
+```{r}
+#| output: false
+library("MASS")
+null_model = lm(trip_duration ~ 1, data = car)
+aic_model = stepAIC(full_model,
+                    scope = list(lower = null_model, upper = full_model),
+                    direction = "both",
+                    trace = TRUE)
+```
+
+```{r}
+formula(aic_model)
+```
+
+```{r}
+summary(aic_model)
+```
+
+The stepwise AIC procedure selected a model including the predictors distance, age, membership type, start hour, traffic level, and trip type.
+
+This result is consistent with the F-tests performed earlier. The predictors with the largest F-statistics: $\texttt{distance } (1023.068)$, $\texttt{age  } (506.857)$, and $\texttt{trip\_type } (49.581)$), were all retained by the stepwise procedure. Predictors with very small F-statistics, such as $\texttt{weather } (0.591)$ and $\texttt{day\_of\_week } (0.431)$, were removed, indicating that they contributed little to explaining variation in trip duration.
+
+According to the summary output, all retained predictors are statistically significant, and the model explains a substantial proportion of the variability in trip duration ( $R^2=0.7747$).
+
+### 2c. Model Selection using 10-Fold Cross-Validation
+
+10-fold cross-validation is implemented from scratch (without `cv.glm` or similar routines) to compare model predictive performance.
+
+Performance is measured by RMSE: $\text{RMSE}=\sqrt{\frac{1}{n}\sum_{i=1}^n(y_i-\hat{y}_i)^2}$
+
+```{r}
+cv_rmse = function(formula, data=car, folds = 10, seed =333) {
+  set.seed(seed)
+  
+  #randomly assign numbers from 1 to 10
+  fold_id = sample(rep(1:folds, length.out = nrow(data))) 
+  
+  rmse_vec = numeric(folds)
+  
+  for (i in 1:folds) {
+    
+    test_idx  = (fold_id == i)  # Logic vector
+    train_idx = !test_idx       # Logic vector
+    
+    train_data = data[train_idx, ]
+    test_data  = data[test_idx, ]
+    
+    fit_i = lm(formula, data = train_data)
+    
+    y_pred = predict(fit_i, newdata = test_data)
+    y_true = test_data$trip_duration
+    
+    rmse_vec[i] <- sqrt(mean((y_true - y_pred)^2))
+  }
+  
+  mean(rmse_vec)
+}
+```
+
+The model chosen in Part (a) is the full model without the variable $\texttt{day\_of\_week}$. Recall that this was the model whose removal produced the lowest F-statistic.
+
+```{r}
+formula_m_day = trip_duration ~ distance + age + membership_type +
+  start_hour + weather + traffic_level + trip_type
+
+formula_aic = trip_duration ~ distance + age + membership_type +
+  start_hour + traffic_level + trip_type
+```
+
+```{r}
+rmse_m_day = cv_rmse(full_m_day)
+rmse_aic = cv_rmse(formula_aic)
+cat("RMSE without days of week model:", rmse_m_day,"\n")
+cat("RMSE AIC model:", rmse_aic,"\n")
+```
+
+Based on the manually implemented 10-fold cross-validation, the model without distance achieved an RMSE of $3.039$, while the AIC-selected model achieved a lower RMSE of $3.035$. Since smaller RMSE values indicate better predictive accuracy, 10-fold cross-validation suggests selecting the AIC-selected model.
+
+## Part 3: Model Fit and Interpretation
+
+1.  Fitted linear regression model:
+
+```{r}
+summary(aic_model)
+```
+
+From $\texttt{summary(aic\_model)}$, the fitted linear regression is:
+
+\begin{align*}
+\widehat{\texttt{trip\_duration}} 
+&= 7.62506 
+  + 0.79071 \cdot \texttt{distance}  + 0.31314 \cdot \texttt{age} \\
+& - 0.93046 \cdot \texttt{membership\_type}(\text{Premium}) - 2.64717 \cdot \texttt{membership\_type}(\text{VIP}) \\
+& - 0.09100 \cdot \texttt{start\_hour} + 0.15938 \cdot \texttt{traffic\_level} - 1.96297 \cdot \texttt{trip\_type}(\text{Leisure})
+\end{align*}
+
+2.  Coefficient interpretation:
+
+We will analyse each coefficient one by one. For continuous predictors, the coefficient represents the expected change in \texttt{trip\_duration} for a one-unit increase in the predictor, holding all other variables constant. For categorical predictors, the coefficient represents the difference in \texttt{trip\_duration} relative to the baseline category.
+
+-   $\texttt{intercept} = 7.62506$
+
+    This is the predicted trip duration (in minutes) for a customer with: distance = 0 km, age = 0 years, start_hour = 0, traffic_level = 0, \texttt{membership\_type} = Basic, and \texttt{trip\_type} = Business.
+
+-   $\texttt{distance}\text{ coefficient} = 0.79071$
+
+    The predicted trip duration increases by 0.79 minutes for each additional kilometre of distance, on average, holding all other variables constant.
+
+-   $\texttt{age}\text{ coefficient} = 0.31314$
+
+    For each additional year of customer age, the predicted trip duration increases by approximately 0.31 minutes, on average, holding all other variables constant.
+
+-   $\texttt{membership\_type}$ (categorical) . The baseline category is \texttt{membership\_type = Basic}.
+
+    -   $\texttt{membership\_type = Premium}\text{ coefficient} = -0.93046$
+
+        Premium users are predicted to have trips that are about 0.93 minutes shorter compared to Basic users, holding all other variables constant.
+
+    -   $\texttt{membership\_type = VIP} \text{ coefficient}= -2.64717$
+
+        VIP users are predicted to have trips that are about 2.65 minutes shorter than Basic users, on average, holding all other variables constant.
+
+-   $\texttt{start\_hour}\text{ coefficient} = -0.09100$
+
+    For each additional hour later in the day that a trip begins, the predicted trip duration decreases by about 0.09 minutes, on average, holding other variables constant.
+
+-   $\texttt{traffic\_level\ coefficient} = 0.15938$
+
+    For each one-unit increase in traffic congestion, the predicted trip duration increases by approximately 0.16 minutes, on average, holding all other variables constant.
+
+-   $\texttt{trip\_type}$ (categorical). The baseline category is \texttt{trip\_type = Business}.
+
+    $\texttt{trip\_type = Leisure} \text{ coefficient} =-1.96297$
+
+    Leisure trips are predicted to be about 1.96 minutes shorter than Business trips, on average, holding all other variables constant.
+
+## Part 4: Exploration of Interactions
+
+1.  **Hypothesize potential interactions in your model (For example, if your model includes distance and trip type you might ask: does the effect of distance change with the trip type?). Include your own questions, describing what you are interested in evaluating.**
+
+Based on the results obtained in the previous parts of the analysis, it is reasonable to consider whether the effect of one predictor on $\texttt{trip\_duration}$ may depend on the level of another predictor. We therefore formulate the following interaction hypotheses and corresponding questions of interest:
+
+-   Interaction between $\texttt{distance}$ and $\texttt{trip\_type}$.
+
+    We previously observed a strong effect of both predictors, and it is plausible that the slope associated with $\texttt{distance}$ changes depending on the type of trip.Therefore, it is reasonable to ask reasonable to ask: does the effect of $\texttt{distance}$ on $\texttt{trip\_duration}$ differ between Business and Leisure trips?
+
+-   Interaction between $\texttt{age}$ and $\texttt{membership\_type}$.
+
+    Membership categories may capture differences in user experience or usage patterns, so the effect of $\texttt{age}$ may not be constant across groups. So we might ask: does the influence of $\texttt{age}$ on $\texttt{trip\_duration}$ vary across the different membership categories?
+
+-   Interaction between $\texttt{traffic\_level}$ and $\texttt{start\_hour}$.
+
+    From personal experience, traffic congestion is typically influenced by peak hours, so the impact of $\texttt{traffic\_level}$ may depend on $\texttt{start\_hour}$. Therefore, we ask: is the effect of $\texttt{traffic\_level}$ stronger at certain times of day?
+
+2.  **Fit a model including the interactions that you hypothesized.**
+
+To investigate the potential interaction effects discussed above, we extend the previously selected linear regression model by adding the interaction terms between $\texttt{distance}$ and $\texttt{trip\_type}$, between $\texttt{age}$ and $\texttt{membership\_type}$, and between $\texttt{traffic\_level}$ and $\texttt{start\_hour}$.
+
+In formula notation, the interaction model can be written as:
+
+$$ \texttt{trip\_duration} \sim \texttt{distance}\cdot\texttt{trip\_type}+\texttt{age}\cdot\texttt{membership\_type}+\texttt{traffic\_level}\cdot\texttt{start\_hour}$$
+
+```{r}
+formula_interactions =  trip_duration ~ distance * trip_type +
+                  age * membership_type +
+                  traffic_level * start_hour
+
+interaction_model = lm( formula_interactions,
+  data = car
+)
+```
+
+4.  **Compare the model with and without interactions using the adjusted** $R^2$**.**
+
+```{r}
+R2_adj_aic          = summary(aic_model)$adj
+R2_adj_interactions = summary(interaction_model)$adj
+cat("The adjusted R^2 with interactions is: ", R2_adj_interactions , "\n")
+cat("The adjusted R^2 without interactions is: ", R2_adj_aic , "\n")
+```
+
+Since the adjusted $R^2$ of the interaction model is higher ($0.779>0.775$), the model including interactions explains slightly more variability in $\texttt{trip\_duration}$ than the model without interactions, even after penalising for the additional parameters.
+
+5.  **Interpret interaction terms: how does the effect of one variable change depending on the other? Discuss practical implications.**
+
+```{r}
+summary(interaction_model)
+```
+
+-   Interaction between $\texttt{distance}$ and $\texttt{trip\_type}$ .
+
+    The coefficient of the interaction $\texttt{distance}:\texttt{trip\_typeLeisure}$ is negative ($-0.1048$, $p = 0.0337$), indicating a significant interaction effect. This means that the slope of $\texttt{distance}$ is smaller for Leisure trips than for Business trips, suggesting that longer Business trips tend to take disproportionately more time, whereas Leisure trips grow more moderately with distance.
+
+-   Interaction between $\texttt{age}$ and $\texttt{membership\_typeVIP}$.
+
+    The interaction coefficients $\texttt{age}:\texttt{membership\_typePremium}$ ($-0.0226$, $p = 0.4499$) and $\texttt{age}:\texttt{membership\_typeVIP}$ ($0.0598$, $p = 0.1984$) are not statistically significant. This means there is no evidence that the effect of $\texttt{age}$ on $\texttt{trip\_duration}$ differs across membership categories.
+
+-   Interaction between $\texttt{traffic\_level}$ and $\texttt{start\_hour}$.
+
+    The interaction term $\texttt{traffic\_level}:\texttt{start\_hour}$ is negative and statistically significant ($-0.0257$, $p = 0.0131$). This implies that the effect of $\texttt{traffic\_level}$ decreases as $\texttt{start\_hour}$ increases.
+
+## Part 5: Prediction
+
+The final model is used to predict trip duration for a new observation with the following characteristics:
+
+\begin{table}[h]
+\centering
+\begin{tabular}{ll}
+\hline
+\textbf{Covariate} & \textbf{Value} \\
+\hline
+distance & 12 km \\
+age & 30 years \\
+membership type & Premium \\
+day of week & Wed \\
+start hour & 14 \\
+weather & Cloudy \\
+traffic level & 6 \\
+trip type & Business \\
+\hline
+\end{tabular}
+\end{table}
+
+The final model (with interactions) is used to generate a point prediction and 95% prediction interval. We first express the new trip in terms of the covariates used in the interaction model. The order of the components in $x^\ast$ corresponds to the order of the coefficients in the fitted model.
+
+```{r}
+interaction_model$coefficients
+```
+
+```{r}
+x_star = c(1,    # Intercept
+           12,   # distance
+           0,    # trip_type = Leisure 
+           30,   # age
+           1,    # membership_type = Premium)
+           0,    # membership_type = VIP
+           6,    # traffic_level
+           14,   # start_hour
+           0,    # distance*(trip_type = Leisure)
+           30,   # age*(membership_type = Premium)
+           0,    # age*(membership_type = VIP)
+           6*14) # traffic_level*start_hour 
+```
+
+We now use our final linear regression model (including interactions) to predict the duration of a new trip. Recall that we can make two different types of prediction:
+
+-   Mean Response: $$\bar{Y}^\ast = E[Y \mid X^\ast]$$ is the expected trip duration under the covariates $X^*=(1,X_1^*,\dots,X_p^*)$.
+
+-   Future Observation: $$Y^\ast_\varepsilon = Y \mid X^\ast,$$ which includes the regression error.
+
+While the point estimates $\bar{Y}^\ast$ and $Y^\ast_\varepsilon$ coincide, their variances differ because $Y^\ast_\varepsilon$ incorporates irreducible noise.\
+Therefore, we construct the FO intervals using:
+
+$$
+Y^\ast_\varepsilon\pm t_{n-p-1}\sqrt{\hat\sigma^2\left(1+{X^\ast}^T(X^TX)^{-1}X^*\right)}
+$$
+
+We now compute these quantities for our new trip.
+
+```{r}
+X      = model.matrix(interaction_model)
+y      = car$trip_duration
+b_hat  = matrix(coefficients(interaction_model), ncol = 1)
+y_hat = t(x_star)%*%matrix(b_hat, ncol=1)
+
+n = length(y)
+p = length(b_hat) - 1
+
+SSe    = sum((y - fitted.values(interaction_model))^2)
+sigma2 = SSe / (n - p - 1)
+```
+
+```{r}
+X = model.matrix(interaction_model)
+
+n = nrow(car)
+p = length(coefficients(interaction_model)) - 1
+
+SSe = sum((car$trip_duration - fitted.values(interaction_model))^2)
+sigma2 = SSe / (n - p - 1)
+
+x_star = matrix(x_star, ncol = 1)   # ensure column vector
+
+yhat = t(x_star) %*% matrix(coefficients(interaction_model), ncol = 1)
+yhat
+```
+
+```{r}
+var_yhat_fo = sigma2*(1 + t(x_star)%*%solve((t(X)%*%X))%*%x_star)
+
+lower_fo = yhat + qt(0.025, n - p - 1) * sqrt(var_yhat_fo)
+upper_fo = yhat - qt(0.025, n - p - 1) * sqrt(var_yhat_fo)
+c(lower_fo, upper_fo)
+```
+
+The $95\%$ FO-interval is:
+
+$$(19.47047,31.24717)$$
+
+This interval represents the range in which we expect the actual duration of this specific trip to fall, with $95\%$ confidence.
